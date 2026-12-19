@@ -8,8 +8,13 @@ import ReactMarkdown from "react-markdown";
 import { io } from "socket.io-client";
 import "./App.css";
 
-const API = "http://localhost:5000/api/notes";
-const socket = io("http://localhost:5000", { autoConnect: false });
+// Deployed backend URL
+const API = "https://notenest-2unx.onrender.com/api/notes";
+const SERVER = "https://notenest-2unx.onrender.com";
+
+const socket = io(SERVER, {
+  autoConnect: false
+});
 
 function App() {
   const [notes, setNotes] = useState([]);
@@ -17,24 +22,34 @@ function App() {
   const [filter, setFilter] = useState("All");
   const [editing, setEditing] = useState(null);
   const [showEditor, setShowEditor] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [tags, setTags] = useState("");
   const [colour, setColour] = useState("#FFF4BD");
 
+  // Load notes from deployed backend
   const loadNotes = async () => {
     try {
       const response = await fetch(API);
-      if (!response.ok) throw new Error("Unable to load notes");
-      setNotes(await response.json());
+
+      if (!response.ok) {
+        throw new Error("Unable to load notes");
+      }
+
+      const data = await response.json();
+      setNotes(data);
     } catch (error) {
-      console.error(error);
+      console.error("Loading error:", error);
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
     loadNotes();
+
     socket.connect();
     socket.on("notesUpdated", loadNotes);
 
@@ -44,6 +59,7 @@ function App() {
     };
   }, []);
 
+  // Reset editor
   const resetEditor = () => {
     setShowEditor(false);
     setEditing(null);
@@ -53,11 +69,13 @@ function App() {
     setColour("#FFF4BD");
   };
 
+  // Create new note
   const openNewNote = () => {
     resetEditor();
     setShowEditor(true);
   };
 
+  // Save or update note
   const saveNote = async () => {
     if (!title.trim()) {
       alert("Please enter a title!");
@@ -65,7 +83,7 @@ function App() {
     }
 
     const noteData = {
-      title,
+      title: title.trim(),
       content,
       tags: tags.split(",").map(t => t.trim()).filter(Boolean),
       colour
@@ -75,40 +93,54 @@ function App() {
       const response = editing
         ? await fetch(`${API}/${editing._id}`, {
             method: "PUT",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json"
+            },
             body: JSON.stringify(noteData)
           })
         : await fetch(API, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json"
+            },
             body: JSON.stringify(noteData)
           });
 
-      if (!response.ok) throw new Error("Could not save note");
+      if (!response.ok) {
+        throw new Error("Could not save note");
+      }
 
       resetEditor();
       await loadNotes();
+
     } catch (error) {
       alert(error.message);
     }
   };
 
+  // Delete note
   const deleteNote = async (id) => {
-    if (!confirm("Are you sure you want to delete this note?")) return;
+    if (!window.confirm("Are you sure you want to delete this note?")) {
+      return;
+    }
 
     try {
       const response = await fetch(`${API}/${id}`, {
         method: "DELETE"
       });
 
-      if (!response.ok) throw new Error("Could not delete note");
+      if (!response.ok) {
+        throw new Error("Could not delete note");
+      }
 
       await loadNotes();
+
     } catch (error) {
       alert(error.message);
     }
   };
 
+  // Edit note
   const editNote = (note) => {
     setEditing(note);
     setTitle(note.title);
@@ -118,51 +150,82 @@ function App() {
     setShowEditor(true);
   };
 
+  // Pin or unpin note
   const togglePin = async (note) => {
     try {
       const response = await fetch(`${API}/${note._id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pinned: !note.pinned })
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          pinned: !note.pinned
+        })
       });
 
-      if (!response.ok) throw new Error("Could not update pin");
+      if (!response.ok) {
+        throw new Error("Could not update pin");
+      }
 
       await loadNotes();
+
     } catch (error) {
       alert(error.message);
     }
   };
 
+  // Export note as Markdown
   const exportNote = (note) => {
     const file = new Blob(
-      [`# ${note.title}\n\n${note.content}\n\nTags: ${(note.tags || []).join(", ")}`],
+      [
+        `# ${note.title}\n\n${note.content}\n\nTags: ${
+          (note.tags || []).join(", ")
+        }`
+      ],
       { type: "text/markdown" }
     );
 
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
+
     link.href = url;
     link.download = `${note.title || "note"}.md`;
     link.click();
+
     URL.revokeObjectURL(url);
   };
 
-  const allTags = [...new Set(notes.flatMap(n => n.tags || []))];
+  // Get unique tags
+  const allTags = [
+    ...new Set(notes.flatMap(note => note.tags || []))
+  ];
 
+  // Search and filter notes
   const filtered = notes.filter(note =>
     (
-      note.title.toLowerCase().includes(search.toLowerCase()) ||
+      (note.title || "").toLowerCase().includes(search.toLowerCase()) ||
       (note.content || "").toLowerCase().includes(search.toLowerCase())
     ) &&
-    (filter === "All" || (note.tags || []).includes(filter))
+    (
+      filter === "All" ||
+      (note.tags || []).includes(filter)
+    )
+  );
+
+  // Display pinned notes first
+  const sortedNotes = [...filtered].sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned)
   );
 
   return (
     <div className="app">
 
+      {/* SIDEBAR */}
       <aside className="sidebar">
-        <h2><BookOpen size={25} /> NoteNest</h2>
+
+        <h2>
+          <BookOpen size={25} /> NoteNest
+        </h2>
 
         <p className="side-label">WORKSPACE</p>
 
@@ -189,13 +252,17 @@ function App() {
           <p>Organise your thoughts.</p>
           <strong>One note at a time ✨</strong>
         </div>
+
       </aside>
 
+      {/* MAIN CONTENT */}
       <main className="main">
 
         <header className="topbar">
+
           <div className="search-box">
             <Search size={19} />
+
             <input
               placeholder="Search your notes..."
               value={search}
@@ -203,95 +270,159 @@ function App() {
             />
           </div>
 
-          <button className="create-btn" onClick={openNewNote}>
+          <button
+            className="create-btn"
+            onClick={openNewNote}
+          >
             <Plus size={18} /> New Note
           </button>
+
         </header>
 
+        {/* WELCOME SECTION */}
         <section className="welcome">
+
           <p>YOUR PERSONAL THINKING SPACE</p>
-          <h1>Every thought deserves<br />a little space.</h1>
+
+          <h1>
+            Every thought deserves
+            <br />
+            a little space.
+          </h1>
+
           <span>
             Capture ideas, organise thoughts and create something wonderful.
           </span>
+
         </section>
 
+        {/* NOTES SECTION */}
         <section className="notes-section">
 
           <div className="section-heading">
-            <h2>{filter === "All" ? "Your Notes" : filter}</h2>
+
+            <h2>
+              {filter === "All" ? "Your Notes" : filter}
+            </h2>
+
             <span>{filtered.length} notes</span>
+
           </div>
 
-          <div className="notes-grid">
-            {filtered.map(note => (
-              <article
-                className="note-card"
-                key={note._id}
-                style={{ backgroundColor: note.colour || "#FFF4BD" }}
-              >
-
-                <div className="note-actions">
-                  <button onClick={() => togglePin(note)} title="Pin note">
-                    <Pin
-                      size={17}
-                      fill={note.pinned ? "currentColor" : "none"}
-                    />
-                  </button>
-
-                  <button onClick={() => editNote(note)} title="Edit note">
-                    <Edit3 size={17} />
-                  </button>
-
-                  <button onClick={() => exportNote(note)} title="Export note">
-                    <Download size={17} />
-                  </button>
-
-                  <button onClick={() => deleteNote(note._id)} title="Delete note">
-                    <Trash2 size={17} />
-                  </button>
-                </div>
-
-                <h3>{note.title}</h3>
-
-                <div className="note-content">
-                  <ReactMarkdown>{note.content || ""}</ReactMarkdown>
-                </div>
-
-                <div className="note-tags">
-                  {(note.tags || []).map(tag => (
-                    <span key={tag}>#{tag}</span>
-                  ))}
-                </div>
-
-                {note.pinned && (
-                  <span className="pinned-label">📌 Pinned</span>
-                )}
-
-              </article>
-            ))}
-          </div>
-
-          {filtered.length === 0 && (
+          {loading ? (
             <div className="empty">
+              <p>Loading your notes...</p>
+            </div>
+          ) : (
+            <div className="notes-grid">
+
+              {sortedNotes.map(note => (
+
+                <article
+                  className="note-card"
+                  key={note._id}
+                  style={{
+                    backgroundColor: note.colour || "#FFF4BD"
+                  }}
+                >
+
+                  <div className="note-actions">
+
+                    <button
+                      onClick={() => togglePin(note)}
+                      title="Pin note"
+                    >
+                      <Pin
+                        size={17}
+                        fill={note.pinned ? "currentColor" : "none"}
+                      />
+                    </button>
+
+                    <button
+                      onClick={() => editNote(note)}
+                      title="Edit note"
+                    >
+                      <Edit3 size={17} />
+                    </button>
+
+                    <button
+                      onClick={() => exportNote(note)}
+                      title="Export note"
+                    >
+                      <Download size={17} />
+                    </button>
+
+                    <button
+                      onClick={() => deleteNote(note._id)}
+                      title="Delete note"
+                    >
+                      <Trash2 size={17} />
+                    </button>
+
+                  </div>
+
+                  <h3>{note.title}</h3>
+
+                  <div className="note-content">
+                    <ReactMarkdown>
+                      {note.content || ""}
+                    </ReactMarkdown>
+                  </div>
+
+                  <div className="note-tags">
+
+                    {(note.tags || []).map(tag => (
+                      <span key={tag}>#{tag}</span>
+                    ))}
+
+                  </div>
+
+                  {note.pinned && (
+                    <span className="pinned-label">
+                      📌 Pinned
+                    </span>
+                  )}
+
+                </article>
+
+              ))}
+
+            </div>
+          )}
+
+          {!loading && filtered.length === 0 && (
+            <div className="empty">
+
               <FileText size={42} />
+
               <h3>No notes found</h3>
+
               <p>Create your first note to get started!</p>
+
             </div>
           )}
 
         </section>
+
       </main>
 
+      {/* NOTE EDITOR */}
       {showEditor && (
+
         <div className="modal-overlay">
+
           <div className="editor">
 
             <div className="editor-heading">
-              <h2>{editing ? "Edit Note" : "Create a Note"}</h2>
+
+              <h2>
+                {editing ? "Edit Note" : "Create a Note"}
+              </h2>
+
               <button onClick={resetEditor}>
                 <X />
               </button>
+
             </div>
 
             <input
@@ -316,21 +447,41 @@ function App() {
             <label>Choose note colour</label>
 
             <div className="colour-options">
-              {["#FFF4BD", "#FFDDE5", "#D9F0FF", "#DDF5DF", "#E9DEFF"].map(c => (
+
+              {[
+                "#FFF4BD",
+                "#FFDDE5",
+                "#D9F0FF",
+                "#DDF5DF",
+                "#E9DEFF"
+              ].map(c => (
+
                 <button
                   key={c}
-                  style={{ background: c }}
+                  style={{
+                    background: c,
+                    outline: colour === c
+                      ? "2px solid #333"
+                      : "none"
+                  }}
                   onClick={() => setColour(c)}
                 />
+
               ))}
+
             </div>
 
-            <button className="save-btn" onClick={saveNote}>
+            <button
+              className="save-btn"
+              onClick={saveNote}
+            >
               {editing ? "Update Note" : "Save Note"}
             </button>
 
           </div>
+
         </div>
+
       )}
 
     </div>
